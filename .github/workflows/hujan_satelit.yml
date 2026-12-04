@@ -1,0 +1,28 @@
+name: hujan-satelit-DAS-Besar
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: write
+jobs:
+  ambil:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Ambil IMERG Early 12 jam terakhir
+        env:
+          EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
+          EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
+        run: python ambil_imerg_early.py --jam 12
+      - name: Simpan CSV ke repositori
+        run: |
+          git config user.name "ffws-bot"
+          git config user.email "ffws-bot@users.noreply.github.com"
+          git add Rainfall_satelit_DAS_Besar.csv
+          git diff --cached --quiet || git commit -m "Update hujan satelit $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push
