@@ -271,8 +271,11 @@ Time,Rainfall_mm,Sumber,Slot_30mnt
 2026-12-15T16:00:00+07:00,3.74,"IMERG Early V07 (mentah, belum RainVal)",2
 2026-12-15T17:00:00+07:00,1.02,"IMERG Early V07 (mentah, belum RainVal)",2
 2026-12-15T18:00:00+07:00,11.69,"IMERG Early V07 (mentah, belum RainVal)",2
-2026-12-15T19:00:00+07:00,5.26,"IMERG Early V07 (mentah, belum RainVal)",2
+2026-12-15T19:00:00+07:00,,"IMERG Early V07 (mentah, belum RainVal)",1
 2026-12-15T20:00:00+07:00,0.71,"IMERG Early V07 (mentah, belum RainVal)",2
 2026-12-15T21:00:00+07:00,2.33,"IMERG Early V07 (mentah, belum RainVal)",2
 2026-12-15T22:00:00+07:00,1.81,"IMERG Early V07 (mentah, belum RainVal)",2
 2026-12-15T23:00:00+07:00,0.03,"IMERG Early V07 (mentah, belum RainVal)",2
+2026-12-16T00:00:00+07:00,0.00,"IMERG Early V07 (mentah, belum RainVal)",2
+2026-12-16T01:00:00+07:00,0.00,"IMERG Early V07 (mentah, belum RainVal)",2
+2026-12-16T02:00:00+07:00,0.00,"IMERG Early V07 (mentah, belum RainVal)",2
