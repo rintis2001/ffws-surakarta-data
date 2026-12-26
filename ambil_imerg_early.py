@@ -7,6 +7,9 @@ Alur:
   3. Hitung hujan rata-rata DAS (rata-rata berbobot luas), jumlahkan menjadi hujan jam-jaman (mm).
   4. Tambahkan ke CSV keluaran (tanpa duplikat jam). CSV ini yang dibaca dashboard.
 
+[26 Des 2026] CSV yang sama kini memuat dua kolom tambahan, Mojolaban_mm dan Pabelan_mm: hujan di
+dua sel kota yang dipakai RainVal V5.7. Kolom lama tidak berubah.
+
 Keluaran: Psat MENTAH (belum dikoreksi RainVal). Koreksi RainVal adalah Tahap 2.
 
 Login NASA Earthdata TIDAK ditulis di file ini. Script membaca:
@@ -35,6 +38,11 @@ PULIH_CSV = os.path.join(HERE, "pemulihan_20261226.csv")   # nilai asli yang dul
 SHORT_NAME = "GPM_3IMERGHHE"   # IMERG Early, setengah-jaman, 0.1°
 WIB = dt.timezone(dt.timedelta(hours=7))
 MIN_COVER = 0.9                 # sel valid harus mewakili >= 90% luas DAS, jika tidak -> NaN
+
+# [26 Des 2026] Sel kota, sama dengan data latih RainVal V5.7 (GPM_3IMERGDE_07_Early_Mojolaban/Pabelan)
+SEL_KOTA = {"Mojolaban_mm": (110.85, -7.55), "Pabelan_mm": (110.75, -7.55)}
+KOLOM = ["Time", "Rainfall_mm", "Sumber", "Slot_30mnt"] + list(SEL_KOTA)
+JAM_AWAL_KOTA = 48              # pengisian pertama kolom kota
 
 RE_WAKTU = re.compile(r"\.(\d{8})-S(\d{6})-E(\d{6})\.")
 
@@ -76,6 +84,31 @@ def hujan_das_dari_file(path, sel):
     return float(np.dot(nilai, bobot) / cover), cover
 
 
+def hujan_kota_dari_file(path):
+    """Hujan (mm/jam) di dua sel kota dari satu file setengah-jaman."""
+    hasil = {}
+    with h5py.File(path, "r") as h:
+        lon = h["Grid/lon"][:]
+        lat = h["Grid/lat"][:]
+        p = h["Grid/precipitation"]
+        for nama, (lo, la) in SEL_KOTA.items():
+            i = int(np.argmin(np.abs(lon - lo)))
+            j = int(np.argmin(np.abs(lat - la)))
+            if abs(lon[i] - lo) > 0.051 or abs(lat[j] - la) > 0.051:
+                raise ValueError(f"Sel {nama} tidak ditemukan di grid file {path}")
+            v = float(p[0, i, j])
+            hasil[nama] = v if np.isfinite(v) and v >= 0 else float("nan")
+    return hasil
+
+
+def perlu_isi_kota(path=OUT_CSV):
+    """Benar bila CSV belum memiliki nilai pada kolom kota."""
+    if not os.path.exists(path):
+        return True
+    with open(path, newline="") as f:
+        return not any(r.get(k) for r in csv.DictReader(f) for k in SEL_KOTA)
+
+
 def unduh(jam):
     import earthaccess
     auth = earthaccess.login(strategy="environment") if os.getenv("EARTHDATA_USERNAME") \
@@ -111,7 +144,7 @@ def agregasi_jam(rekaman):
     return hasil
 
 
-def tulis_csv(baris, path=OUT_CSV):
+def tulis_csv(baris, path=OUT_CSV, kota=None):
     lama = {}
     if os.path.exists(path):
         with open(path, newline="") as f:
@@ -127,15 +160,22 @@ def tulis_csv(baris, path=OUT_CSV):
             "Rainfall_mm": "" if not np.isfinite(mm) else f"{mm:.2f}",
             "Sumber": "IMERG Early V07 (mentah, belum RainVal)",
             "Slot_30mnt": n,
+            **{k: lama.get(key, {}).get(k) or "" for k in SEL_KOTA},
         }
+    # [26 Des 2026] Kolom kota; nilai yang sudah terisi tidak ditimpa oleh jam yang belum lengkap.
+    for nama, isi in (kota or {}).items():
+        for t, mm, _ in isi:
+            key = t.strftime("%Y-%m-%dT%H:%M:00+07:00")
+            if np.isfinite(mm) and key in lama:
+                lama[key][nama] = f"{mm:.2f}"
     # [perbaikan 26 Des 2026] Isi kembali jam kosong dari nilai asli pada riwayat repositori.
     if os.path.exists(PULIH_CSV):
         with open(PULIH_CSV, newline="") as f:
             for r in csv.DictReader(f):
                 if not lama.get(r["Time"], {}).get("Rainfall_mm"):
-                    lama[r["Time"]] = r
+                    lama[r["Time"]] = {**{k: lama.get(r["Time"], {}).get(k) or "" for k in SEL_KOTA}, **r}
     with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["Time", "Rainfall_mm", "Sumber", "Slot_30mnt"])
+        w = csv.DictWriter(f, fieldnames=KOLOM, restval="", extrasaction="ignore")
         w.writeheader()
         for k in sorted(lama):
             w.writerow(lama[k])
@@ -150,15 +190,19 @@ def main():
     a = ap.parse_args()
 
     sel = baca_bobot()
+    if perlu_isi_kota(a.out):
+        a.jam = max(a.jam, JAM_AWAL_KOTA)
     files = sorted(glob.glob(os.path.join(a.folder_lokal, "*.HDF5"))) if a.folder_lokal else unduh(a.jam)
     if not files:
         print("Tidak ada file IMERG Early pada rentang ini (latensi ~4 jam).")
         return
-    rekaman = []
+    rekaman, kota = [], {k: [] for k in SEL_KOTA}
     for fp in files:
         v, cover = hujan_das_dari_file(fp, sel)
         rekaman.append((waktu_mulai_utc(fp), v))
-    out = tulis_csv(agregasi_jam(rekaman), a.out)
+        for k, q in hujan_kota_dari_file(fp).items():
+            kota[k].append((waktu_mulai_utc(fp), q))
+    out = tulis_csv(agregasi_jam(rekaman), a.out, {k: agregasi_jam(v) for k, v in kota.items()})
     print(f"{len(files)} file diproses -> {out}")
 
 
