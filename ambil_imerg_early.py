@@ -31,6 +31,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOBOT_CSV = os.path.join(HERE, "bobot_sel_IMERG_DAS_Besar.csv")
 OUT_CSV = os.path.join(HERE, "Rainfall_satelit_DAS_Besar.csv")
+PULIH_CSV = os.path.join(HERE, "pemulihan_20261226.csv")   # nilai asli yang dulu tertimpa kosong
 SHORT_NAME = "GPM_3IMERGHHE"   # IMERG Early, setengah-jaman, 0.1°
 WIB = dt.timezone(dt.timedelta(hours=7))
 MIN_COVER = 0.9                 # sel valid harus mewakili >= 90% luas DAS, jika tidak -> NaN
@@ -82,7 +83,8 @@ def unduh(jam):
     if not auth.authenticated:
         sys.exit("Login Earthdata gagal. Periksa EARTHDATA_USERNAME/PASSWORD atau ~/.netrc")
     akhir = dt.datetime.now(dt.timezone.utc)
-    awal = akhir - dt.timedelta(hours=jam)
+    # [perbaikan 26 Des 2026] Mulai tepat di awal jam, supaya jam pertama selalu punya dua slot 30 menit.
+    awal = (akhir - dt.timedelta(hours=jam)).replace(minute=0, second=0, microsecond=0)
     hasil = earthaccess.search_data(
         short_name=SHORT_NAME,
         temporal=(awal.strftime("%Y-%m-%dT%H:%M:%S"), akhir.strftime("%Y-%m-%dT%H:%M:%S")),
@@ -117,12 +119,21 @@ def tulis_csv(baris, path=OUT_CSV):
                 lama[r["Time"]] = r
     for t, mm, n in baris:
         key = t.strftime("%Y-%m-%dT%H:%M:00+07:00")   # ISO + zona WIB, terbaca benar oleh dashboard
+        # [perbaikan 26 Des 2026] Jam yang sudah terisi tidak boleh ditimpa oleh jam yang belum lengkap.
+        if not np.isfinite(mm) and lama.get(key, {}).get("Rainfall_mm"):
+            continue
         lama[key] = {
             "Time": key,
             "Rainfall_mm": "" if not np.isfinite(mm) else f"{mm:.2f}",
             "Sumber": "IMERG Early V07 (mentah, belum RainVal)",
             "Slot_30mnt": n,
         }
+    # [perbaikan 26 Des 2026] Isi kembali jam kosong dari nilai asli pada riwayat repositori.
+    if os.path.exists(PULIH_CSV):
+        with open(PULIH_CSV, newline="") as f:
+            for r in csv.DictReader(f):
+                if not lama.get(r["Time"], {}).get("Rainfall_mm"):
+                    lama[r["Time"]] = r
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["Time", "Rainfall_mm", "Sumber", "Slot_30mnt"])
         w.writeheader()
