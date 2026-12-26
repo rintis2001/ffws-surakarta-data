@@ -43,6 +43,8 @@ MIN_COVER = 0.9                 # sel valid harus mewakili >= 90% luas DAS, jika
 SEL_KOTA = {"Mojolaban_mm": (110.85, -7.55), "Pabelan_mm": (110.75, -7.55)}
 KOLOM = ["Time", "Rainfall_mm", "Sumber", "Slot_30mnt"] + list(SEL_KOTA)
 JAM_AWAL_KOTA = 48              # pengisian pertama kolom kota
+JAM_SUSUL = 72                  # [26 Des 2026] jam kosong dicari dan diisi lagi sampai sejauh ini ke belakang
+JAM_LATENSI = 6                 # jam yang lebih baru dari ini wajar belum tersedia
 
 RE_WAKTU = re.compile(r"\.(\d{8})-S(\d{6})-E(\d{6})\.")
 
@@ -107,6 +109,21 @@ def perlu_isi_kota(path=OUT_CSV):
         return True
     with open(path, newline="") as f:
         return not any(r.get(k) for r in csv.DictReader(f) for k in SEL_KOTA)
+
+
+def jam_susulan(path=OUT_CSV, kini=None):
+    """Rentang (jam ke belakang) yang diperlukan untuk mengisi jam kosong tertua dalam JAM_SUSUL jam; 0 bila lengkap.
+
+    Perlu karena GitHub tidak selalu menjalankan jadwal tiap jam; jeda panjang dulu meninggalkan jam kosong."""
+    kini = (kini or dt.datetime.now(dt.timezone.utc)).astimezone(WIB).replace(minute=0, second=0, microsecond=0)
+    lengkap = set()
+    if os.path.exists(path):
+        with open(path, newline="") as f:
+            lengkap = {r["Time"] for r in csv.DictReader(f) if all(r.get(k) for k in ["Rainfall_mm", *SEL_KOTA])}
+    for mundur in range(JAM_SUSUL - 1, JAM_LATENSI, -1):
+        if (kini - dt.timedelta(hours=mundur)).strftime("%Y-%m-%dT%H:00:00+07:00") not in lengkap:
+            return mundur + 1           # +1: waktu di CSV adalah akhir jam, unduhan dimulai dari awal jam
+    return 0
 
 
 def unduh(jam):
@@ -192,6 +209,11 @@ def main():
     sel = baca_bobot()
     if perlu_isi_kota(a.out):
         a.jam = max(a.jam, JAM_AWAL_KOTA)
+    if not a.folder_lokal:
+        susul = jam_susulan(a.out)
+        if susul > a.jam:
+            print(f"Ada jam kosong: rentang unduh diperpanjang dari {a.jam} menjadi {susul} jam")
+            a.jam = susul
     files = sorted(glob.glob(os.path.join(a.folder_lokal, "*.HDF5"))) if a.folder_lokal else unduh(a.jam)
     if not files:
         print("Tidak ada file IMERG Early pada rentang ini (latensi ~4 jam).")
